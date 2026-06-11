@@ -1,29 +1,45 @@
 # ============================================================
-# ThoughtSpot Token Refresh Script
+# ThoughtSpot Token Refresh Script (Multi-Cluster)
 # Schedule as Databricks Job: every 12 hours
 # Cron: 0 0 */12 * * ? *
+# Refreshes tokens for all configured ThoughtSpot clusters
 # ============================================================
 
 import requests
-import json
 from datetime import datetime
+from databricks.sdk import WorkspaceClient
 
-# Configuration
-TS_BASE_URL = "https://databricks-emea.thoughtspot.cloud"
 SECRET_SCOPE = "thoughtspot"
 TOKEN_VALIDITY = 86400  # 24 hours
 
-def refresh_token():
-    """Refresh ThoughtSpot bearer token and store in Databricks Secrets."""
-    from databricks.sdk import WorkspaceClient
+# Cluster configurations
+CLUSTERS = {
+    "databricks-emea": {
+        "ts_base_url": "https://databricks-emea.thoughtspot.cloud",
+        "username_key": "username",
+        "password_key": "password",
+        "token_key": "api-token",
+    },
+    "summit2026": {
+        "ts_base_url": "https://summit2026.thoughtspotstaging.cloud",
+        "username_key": "username-summit",
+        "password_key": "password-summit",
+        "token_key": "api-token-summit",
+    },
+}
+
+
+def refresh_token(cluster_name, config):
+    """Refresh ThoughtSpot bearer token for a single cluster."""
+    print(f"\nRefreshing token for {cluster_name}...")
 
     # Read credentials from secrets
-    username = dbutils.secrets.get(scope=SECRET_SCOPE, key="username")
-    password = dbutils.secrets.get(scope=SECRET_SCOPE, key="password")
+    username = dbutils.secrets.get(scope=SECRET_SCOPE, key=config["username_key"])
+    password = dbutils.secrets.get(scope=SECRET_SCOPE, key=config["password_key"])
 
     # Request new token
     resp = requests.post(
-        f"{TS_BASE_URL}/api/rest/2.0/auth/token/full",
+        f"{config['ts_base_url']}/api/rest/2.0/auth/token/full",
         json={
             "username": username,
             "password": password,
@@ -40,17 +56,21 @@ def refresh_token():
         w = WorkspaceClient()
         w.secrets.put_secret(
             scope=SECRET_SCOPE,
-            key="api-token",
+            key=config["token_key"],
             string_value=token
         )
 
-        print(f"✓ Token refreshed at {datetime.now().isoformat()}")
-        print(f"  Valid for {TOKEN_VALIDITY // 3600} hours")
-        print(f"  Stored in scope='{SECRET_SCOPE}', key='api-token'")
+        print(f"  ✓ Token refreshed at {datetime.now().isoformat()}")
+        print(f"    Valid for {TOKEN_VALIDITY // 3600} hours")
+        print(f"    Stored in scope='{SECRET_SCOPE}', key='{config['token_key']}'")
     else:
-        print(f"✗ Token refresh failed: {resp.status_code}")
-        print(f"  {resp.text[:200]}")
-        raise Exception("Token refresh failed")
+        print(f"  ✗ Token refresh failed: {resp.status_code}")
+        print(f"    {resp.text[:200]}")
+        raise Exception(f"Token refresh failed for {cluster_name}")
 
-# Execute
-refresh_token()
+
+# Refresh tokens for all clusters
+for name, cfg in CLUSTERS.items():
+    refresh_token(name, cfg)
+
+print("\n✓ All tokens refreshed successfully.")
